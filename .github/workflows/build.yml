@@ -1,0 +1,27 @@
+Tem um ponto antes de .github
+
+Ele cria automaticamente as pastas .github e workflows quando você salvar
+
+Ao digitar esse caminho, você está dizendo ao GitHub:
+
+“Crie um arquivo chamado build.yml dentro da pasta workflows dentro da pasta .github”.
+
+5️⃣ Cole dentro do arquivo o workflow que te enviei
+
+Ou peça que eu gere novamente um workflow resumido se quiser.
+
+6️⃣ Role a tela até o fim e toque em:
+Commit new file
+
+Seu workflow está criado.
+
+🎉 PRONTO — pastas criadas!
+
+Agora você verá no repositório:
+
+.github/
+   workflows/
+      build.yml
+
+
+E a aba Actions vai ativar automaticamente.

@@ -1,4 +1,4 @@
-name: Build kernel (Nagara + KernelSU)
+name: Build kernel (Sony Nagara + KernelSU)
 
 on:
   workflow_dispatch:
@@ -8,17 +8,17 @@ on:
         required: false
         default: 'gki_defconfig'
       ksu_branch:
-        description: 'Branch/tag do KernelSU'
+        description: 'KernelSU branch or tag'
         required: false
         default: 'main'
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     env:
       ARCH: arm64
       SUBARCH: arm64
-      CROSS_COMPILE: aarch64-linux-gnu-
 
     steps:
     - name: Checkout kernel source
@@ -26,20 +26,19 @@ jobs:
       with:
         fetch-depth: 0
 
-    - name: Install build dependencies
+    - name: Install build dependencies (clang only)
       run: |
         sudo apt-get update
         sudo apt-get install -y \
           bc bison flex libssl-dev lz4 \
           python3 python3-pip \
           build-essential \
-          gcc-aarch64-linux-gnu \
           git wget clang llvm lld
 
     - name: Show toolchain versions
       run: |
         clang --version
-        aarch64-linux-gnu-gcc --version
+        ld.lld --version
 
     - name: Clone KernelSU
       run: |
@@ -49,28 +48,38 @@ jobs:
 
     - name: Apply KernelSU patch
       run: |
-        curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${{ github.event.inputs.ksu_branch }}/kernel/setup.sh" \
-        | bash -s -- --non-interactive
+        curl -LSs \
+          https://raw.githubusercontent.com/tiann/KernelSU/${{ github.event.inputs.ksu_branch }}/kernel/setup.sh \
+          | bash -s -- --non-interactive
       env:
         KERNEL_SRC: ${{ github.workspace }}
 
-    - name: Prepare build directory & defconfig
+    - name: Prepare build directory and defconfig
       run: |
         mkdir -p out
         make O=out ${{ github.event.inputs.defconfig }}
+
+        # garante clang
+        scripts/config --file out/.config -e CONFIG_CC_IS_CLANG
+        scripts/config --file out/.config -d CONFIG_CC_IS_GCC
+
+        # desativa werror no config
         scripts/config --file out/.config -d CONFIG_WERROR
 
     - name: Set localversion (safe)
       run: |
         echo "-ksu" > localversion
 
-    - name: Compile kernel
+    - name: Compile kernel (clang + LLVM)
       run: |
-        make -j$(nproc) \
-          O=out \
+        make O=out \
+          CC=clang \
+          LLVM=1 \
+          LLVM_IAS=1 \
           WERROR=0 \
           KCFLAGS=-Wno-error \
-          KBUILD_CFLAGS=-Wno-error
+          KBUILD_CFLAGS=-Wno-error \
+          -j$(nproc)
 
     - name: Collect artifacts
       run: |
@@ -86,3 +95,8 @@ jobs:
       with:
         name: kernel-artifacts
         path: artifacts/**
+
+    - name: Verify compiler selection
+      run: |
+        grep CONFIG_CC_IS_CLANG out/.config || true
+        grep CONFIG_CC_IS_GCC out/.config || true

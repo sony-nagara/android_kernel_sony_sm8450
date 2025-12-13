@@ -87,7 +87,7 @@ jobs:
     - name: Prepare build dir & defconfig
       run: |
         mkdir -p out
-        make O=out "${DEFCONFIG}"
+        make O=out gki_defconfig
       shell: bash
 
     - name: Compile kernel (parallel)

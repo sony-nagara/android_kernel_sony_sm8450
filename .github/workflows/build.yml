@@ -89,7 +89,7 @@ jobs:
     - name: Compile kernel (parallel)
       run: |
         nproc=$(nproc --all || echo 2)
-        make -j$(nproc) O=out KCFLAGS="-Wno-error" KBUILD_CFLAGS="-Wno-error"
+        make -j"$nproc" O=out KCFLAGS="-Wno-error" KBUILD_CFLAGS="-Wno-error"
       shell: bash
 
     - name: Collect artifacts

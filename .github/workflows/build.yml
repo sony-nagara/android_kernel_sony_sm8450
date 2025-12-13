@@ -10,7 +10,7 @@ on:
       clang_url:
         description: 'URL tarball do clang prebuilt (opcional)'
         required: false
-        default: 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r487747c.tar.gz'
+        default: 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/clang-r498229.tar.gz'
       ksu_branch:
         description: 'Branch/tag do KernelSU (ex: main ou v1.0.5)'
         required: false

@@ -7,10 +7,7 @@ on:
         description: 'Defconfig to use (default: nagara_defconfig)'
         required: false
         default: 'gki_defconfig'
-      clang_url:
-        description: 'URL tarball do clang prebuilt (opcional)'
-        required: false
-        default: 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/clang-r498229.tar.gz'
+     
       ksu_branch:
         description: 'Branch/tag do KernelSU (ex: main ou v1.0.5)'
         required: false
@@ -37,29 +34,20 @@ jobs:
     - name: Install build deps
       run: |
         sudo apt-get update
-        sudo apt-get install -y bc bison flex libssl-dev lz4 python3 python3-pip build-essential gcc-aarch64-linux-gnu git wget
-
-    - name: Download AOSP clang prebuilt
+        sudo apt-get install -y bc bison flex libssl-dev lz4 python3 python3-pip build-essential gcc-aarch64-linux-gnu git wget clang llvm lld
+    - name: Export build vars
       run: |
-        mkdir -p toolchains
-        echo "baixando clang de $CLANG_URL"
-        wget -q --show-progress -O toolchains/clang.tar.gz "$CLANG_URL"
-        tar -xf toolchains/clang.tar.gz -C toolchains || (echo "Falha ao extrair clang; verifique CLANG_URL" && exit 1)
-        # assume a pasta clang estará em toolchains/clang-r*
-        CLANG_DIR=$(find toolchains -maxdepth 2 -type d -name "clang*" | head -n1)
-        if [ -z "$CLANG_DIR" ]; then
-          echo "Não achei clang extraído em toolchains/"; ls -R toolchains; exit 1
-        fi
-        echo "CLANG_DIR=$CLANG_DIR" >> $GITHUB_ENV
-
+        echo "ARCH=arm64" >> $GITHUB_ENV
+        echo "SUBARCH=arm64" >> $GITHUB_ENV
+        echo "CROSS_COMPILE=aarch64-linux-gnu-" >> $GITHUB_ENV
+        clang --version
+    
     - name: Show toolchain
       run: |
         echo "Using clang at $CLANG_DIR"
         ls -la "$CLANG_DIR" || true
 
-    - name: Add clang to PATH
-      run: |
-        echo "$CLANG_DIR/bin" >> $GITHUB_PATH
+   
 
     - name: Clone KernelSU (for patching)
       run: |

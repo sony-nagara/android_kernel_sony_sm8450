@@ -4,12 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       defconfig:
-        description: 'Defconfig to use (default: nagara_defconfig)'
+        description: 'Defconfig to use'
         required: false
         default: 'gki_defconfig'
-     
       ksu_branch:
-        description: 'Branch/tag do KernelSU (ex: main ou v1.0.5)'
+        description: 'Branch/tag do KernelSU'
         required: false
         default: 'main'
 
@@ -19,98 +18,71 @@ jobs:
     env:
       ARCH: arm64
       SUBARCH: arm64
+      CROSS_COMPILE: aarch64-linux-gnu-
+
     steps:
-    - name: Checkout kernel (use seu fork)
+    - name: Checkout kernel source
       uses: actions/checkout@v4
       with:
         fetch-depth: 0
 
-    - name: Set variables
-      run: |
-        echo "DEFCONFIG=${{ github.event.inputs.defconfig }}" >> $GITHUB_ENV
-        echo "CLANG_URL=${{ github.event.inputs.clang_url }}" >> $GITHUB_ENV
-        echo "KSU_BRANCH=${{ github.event.inputs.ksu_branch }}" >> $GITHUB_ENV
-
-    - name: Install build deps
+    - name: Install build dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y bc bison flex libssl-dev lz4 python3 python3-pip build-essential gcc-aarch64-linux-gnu git wget clang llvm lld
-    - name: Export build vars
+        sudo apt-get install -y \
+          bc bison flex libssl-dev lz4 \
+          python3 python3-pip \
+          build-essential \
+          gcc-aarch64-linux-gnu \
+          git wget clang llvm lld
+
+    - name: Show toolchain versions
       run: |
-        echo "ARCH=arm64" >> $GITHUB_ENV
-        echo "SUBARCH=arm64" >> $GITHUB_ENV
-        echo "CROSS_COMPILE=aarch64-linux-gnu-" >> $GITHUB_ENV
         clang --version
-    
-    - name: Show toolchain
-      run: |
-        echo "Using clang at $CLANG_DIR"
-        ls -la "$CLANG_DIR" || true
+        aarch64-linux-gnu-gcc --version
 
-   
-
-    - name: Clone KernelSU (for patching)
+    - name: Clone KernelSU
       run: |
-        git clone --depth=1 https://github.com/tiann/KernelSU kernel_su
+        git clone https://github.com/tiann/KernelSU kernel_su
         cd kernel_su
-        git fetch --tags
-        git checkout $KSU_BRANCH || true
-        ls -la
+        git checkout ${{ github.event.inputs.ksu_branch }}
 
-    - name: Apply KernelSU (setup)
-      working-directory: ${{ github.workspace }}
+    - name: Apply KernelSU patch
       run: |
-        # execute o setup script no source do kernel
-        curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_BRANCH}/kernel/setup.sh" | bash -s -- --non-interactive
+        curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${{ github.event.inputs.ksu_branch }}/kernel/setup.sh" \
+        | bash -s -- --non-interactive
       env:
         KERNEL_SRC: ${{ github.workspace }}
 
-    - name: Export cross compile vars
-      run: |
-        echo "CROSS_COMPILE=aarch64-linux-gnu-" >> $GITHUB_ENV
-        echo "PATH=$CLANG_DIR/bin:$PATH" >> $GITHUB_ENV
-        # mostra versão clang
-        clang --version || true
-
-    - name: Prepare build dir & defconfig
+    - name: Prepare build directory & defconfig
       run: |
         mkdir -p out
-        make O=out gki_defconfig
+        make O=out ${{ github.event.inputs.defconfig }}
         scripts/config --file out/.config -d CONFIG_WERROR
-      shell: bash
-      
-    - name: Disable Werror
-      run: |
-        sed -i 's/-Werror//g' Makefile
-        sed -i 's/-Werror//g' scripts/Makefile.*
-        echo "KCFLAGS += -Wno-error" >> localversion
-        echo "KBUILD_CFLAGS += -Wno-error" >> localversion
 
-    - name: Compile kernel (parallel)
+    - name: Set localversion (safe)
       run: |
-        nproc=$(nproc --all || echo 2)
-        make -j"$nproc" O=out WERROR=0
-      shell: bash
+        echo "-ksu" > localversion
+
+    - name: Compile kernel
+      run: |
+        make -j$(nproc) \
+          O=out \
+          WERROR=0 \
+          KCFLAGS=-Wno-error \
+          KBUILD_CFLAGS=-Wno-error
 
     - name: Collect artifacts
       run: |
         mkdir -p artifacts
-        # copiar possíveis formatos
         cp -v out/arch/arm64/boot/Image artifacts/ || true
-        cp -v out/arch/arm64/boot/Image.gz-dtb artifacts/ || true
         cp -v out/arch/arm64/boot/Image.gz artifacts/ || true
+        cp -v out/arch/arm64/boot/Image.gz-dtb artifacts/ || true
         cp -v out/arch/arm64/boot/dts/*.dtb artifacts/ 2>/dev/null || true
-        # se gerou kernel (nome usado pelo magiskboot)
-        if [ -f out/arch/arm64/boot/Image ]; then
-          cp out/arch/arm64/boot/Image artifacts/Image
-        fi
         ls -la artifacts
+
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
         name: kernel-artifacts
         path: artifacts/**
-
-    - name: Output build info
-      run: |
-        echo "Build completo. Baixe os artefatos em Artifacts -> kernel-artifacts"

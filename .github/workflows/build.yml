@@ -6,11 +6,11 @@ on:
       defconfig:
         description: 'Defconfig to use (default: nagara_defconfig)'
         required: false
-        default: 'nagara_defconfig'
+        default: 'gki_defconfig'
       clang_url:
         description: 'URL tarball do clang prebuilt (opcional)'
         required: false
-        default: 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r522817.tar.gz'
+        default: 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r450784d.tar.gz'
       ksu_branch:
         description: 'Branch/tag do KernelSU (ex: main ou v1.0.5)'
         required: false

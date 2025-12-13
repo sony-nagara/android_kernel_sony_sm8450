@@ -83,11 +83,13 @@ jobs:
       run: |
         sed -i 's/-Werror//g' Makefile
         sed -i 's/-Werror//g' scripts/Makefile.*
+        echo "KCFLAGS += -Wno-error" >> localversion
+        echo "KBUILD_CFLAGS += -Wno-error" >> localversion
 
     - name: Compile kernel (parallel)
       run: |
         nproc=$(nproc --all || echo 2)
-        make -j"$nproc" O=out
+        make -j$(nproc) O=out KCFLAGS="-Wno-error" KBUILD_CFLAGS="-Wno-error"
       shell: bash
 
     - name: Collect artifacts

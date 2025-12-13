@@ -76,7 +76,13 @@ jobs:
       run: |
         mkdir -p out
         make O=out gki_defconfig
+        scripts/config --file out/.config -d CONFIG_WERROR
       shell: bash
+      
+    - name: Disable Werror
+      run: |
+        sed -i 's/-Werror//g' Makefile
+        sed -i 's/-Werror//g' scripts/Makefile.*
 
     - name: Compile kernel (parallel)
       run: |

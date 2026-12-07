@@ -3,100 +3,139 @@ name: Build kernel (Sony Nagara + KernelSU)
 on:
   workflow_dispatch:
     inputs:
-      defconfig:
-        description: 'Defconfig to use'
+      device:
+        description: 'Aparelho (pdx223 = Xperia 1 IV, pdx224 = Xperia 5 IV)'
+        required: true
+        default: 'pdx223'
+        type: choice
+        options:
+          - pdx223
+          - pdx224
+      ksu_ref:
+        description: 'Tag, branch ou commit do KernelSU (vazio = ultima tag estavel)'
         required: false
-        default: 'gki_defconfig'
-      ksu_branch:
-        description: 'KernelSU branch or tag'
+        default: ''
+        type: string
+      clang_version:
+        description: 'Versao do clang/lld/llvm instalada via apt (ex: 17, 18, 19)'
         required: false
-        default: 'main'
+        default: '18'
+        type: string
+      targets:
+        description: 'Alvos do make (ex: "Image", "Image dtbs", "Image dtbs modules")'
+        required: false
+        default: 'Image'
+        type: string
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
 
     env:
       ARCH: arm64
-      SUBARCH: arm64
+      LLVM: '1'
+      LLVM_IAS: '1'
+      # entradas passadas por env (nao interpolar ${{ }} direto nos scripts)
+      DEVICE: ${{ inputs.device }}
+      KSU_REF: ${{ inputs.ksu_ref }}
+      CLANG_VERSION: ${{ inputs.clang_version }}
+      TARGETS: ${{ inputs.targets }}
 
     steps:
-    - name: Checkout kernel source
-      uses: actions/checkout@v4
-      with:
-        fetch-depth: 0
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
-    - name: Install build dependencies (clang only)
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y \
-          bc bison flex libssl-dev lz4 \
-          python3 python3-pip \
-          build-essential \
-          git wget clang llvm lld
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev cpio lz4 zstd xz-utils rsync \
+            python3 build-essential git curl \
+            "clang-${CLANG_VERSION}" "lld-${CLANG_VERSION}" "llvm-${CLANG_VERSION}"
+          # o kernel 5.10 usa LLVM=1 (sem sufixo de versao): colocar o clang escolhido no PATH
+          echo "/usr/lib/llvm-${CLANG_VERSION}/bin" >> "$GITHUB_PATH"
 
-    - name: Show toolchain versions
-      run: |
-        clang --version
-        ld.lld --version
+      - name: Show toolchain versions
+        run: |
+          clang --version
+          ld.lld --version
 
-    - name: Clone KernelSU
-      run: |
-        git clone https://github.com/tiann/KernelSU kernel_su
-        cd kernel_su
-        git checkout ${{ github.event.inputs.ksu_branch }}
+      - name: Add KernelSU to the kernel tree
+        run: |
+          set -euo pipefail
+          # O setup.sh deve rodar na raiz do kernel: ele cria o symlink
+          # drivers/kernelsu e edita drivers/Makefile e drivers/Kconfig.
+          git clone https://github.com/tiann/KernelSU KernelSU
+          if [ -n "$KSU_REF" ]; then
+            bash KernelSU/kernel/setup.sh "$KSU_REF"
+          else
+            bash KernelSU/kernel/setup.sh
+          fi
+          echo "KernelSU em: $(git -C KernelSU describe --tags --always)"
+          ls -l drivers/kernelsu
+          grep -n kernelsu drivers/Makefile drivers/Kconfig
 
-    - name: Apply KernelSU patch
-      run: |
-        curl -LSs \
-          https://raw.githubusercontent.com/tiann/KernelSU/${{ github.event.inputs.ksu_branch }}/kernel/setup.sh \
-          | bash -s -- --non-interactive
-      env:
-        KERNEL_SRC: ${{ github.workspace }}
+      - name: Configure kernel (GKI + SM8450 + Sony Nagara)
+        run: |
+          set -euo pipefail
+          # Mesma receita de config do Lineage para o SM8450 (waipio): o gki_defconfig
+          # sozinho NAO tem suporte ao SoC; os fragmentos "vendor/..." adicionam isso.
+          make O=out gki_defconfig \
+            vendor/waipio_GKI.config \
+            vendor/sony/nagara.config \
+            "vendor/sony/${DEVICE}.config"
 
-    - name: Prepare build directory and defconfig
-      run: |
-        mkdir -p out
-        make O=out ${{ github.event.inputs.defconfig }}
+          scripts/config --file out/.config -e KSU
+          make O=out olddefconfig
 
-        # garante clang
-        scripts/config --file out/.config -e CONFIG_CC_IS_CLANG
-        scripts/config --file out/.config -d CONFIG_CC_IS_GCC
+          # Falha cedo e com mensagem clara se algo essencial nao entrou no .config
+          machine="CONFIG_MACH_SONY_$(echo "$DEVICE" | tr '[:lower:]' '[:upper:]')=y"
+          for opt in CONFIG_ARCH_WAIPIO=y CONFIG_MACH_SONY_DEVICE=y "$machine" \
+                     CONFIG_KSU=y CONFIG_KPROBES=y CONFIG_EXT4_FS=y; do
+            if ! grep -qx "$opt" out/.config; then
+              echo "::error::$opt nao esta no out/.config"
+              exit 1
+            fi
+          done
+          grep -E '^CONFIG_(KSU|KPROBES|KALLSYMS_ALL|HEADERS_INSTALL|ARCH_WAIPIO|MACH_SONY_[A-Z0-9_]+)=' out/.config
 
-        # desativa werror no config
-        scripts/config --file out/.config -d CONFIG_WERROR
+      - name: Compile kernel
+        run: |
+          set -euo pipefail
+          # NAO passe KBUILD_CFLAGS na linha de comando: isso substitui TODAS as flags
+          # do kernel (inclusive as dos Makefiles de arch). KCFLAGS apenas acrescenta.
+          make O=out -j"$(nproc)" KCFLAGS="-Wno-error" $TARGETS 2>&1 | tee build.log
 
-    - name: Set localversion (safe)
-      run: |
-        echo "-ksu" > localversion
+      - name: Collect artifacts
+        if: always()
+        run: |
+          mkdir -p artifacts
+          cp -v build.log artifacts/ || true
+          cp -v out/.config artifacts/config || true
+          cp -v out/arch/arm64/boot/Image artifacts/ || true
+          find out/arch/arm64/boot/dts -name '*.dtb' -exec cp -v {} artifacts/ \; 2>/dev/null || true
+          if find out -name '*.ko' -print -quit 2>/dev/null | grep -q .; then
+            find out -name '*.ko' -print0 | tar --null -czf artifacts/modules.tar.gz -T -
+          fi
+          if [ -f out/include/config/kernel.release ]; then
+            {
+              echo "### Kernel release"
+              echo
+              echo "\`$(cat out/include/config/kernel.release)\`"
+              echo
+              echo "Compare com \`uname -r\` do aparelho: os modulos do vendor_dlkm precisam ser da mesma versao."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          ls -la artifacts
 
-    - name: Compile kernel (clang + LLVM)
-      run: |
-        make O=out \
-          CC=clang \
-          LLVM=1 \
-          LLVM_IAS=1 \
-          WERROR=0 \
-          KCFLAGS=-Wno-error \
-          KBUILD_CFLAGS=-Wno-error \
-          -j$(nproc)
-
-    - name: Collect artifacts
-      run: |
-        mkdir -p artifacts
-        cp -v out/arch/arm64/boot/Image artifacts/ || true
-        cp -v out/arch/arm64/boot/Image.gz artifacts/ || true
-        cp -v out/arch/arm64/boot/Image.gz-dtb artifacts/ || true
-        cp -v out/arch/arm64/boot/dts/*.dtb artifacts/ 2>/dev/null || true
-        ls -la artifacts
-
-    - name: Upload artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: kernel-artifacts
-        path: artifacts/**
-
-    - name: Verify compiler selection
-      run: |
-        grep CONFIG_CC_IS_CLANG out/.config || true
-        grep CONFIG_CC_IS_GCC out/.config || true
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ inputs.device }}
+          path: artifacts/**
+          if-no-files-found: warn
